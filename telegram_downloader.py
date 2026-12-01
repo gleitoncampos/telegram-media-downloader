@@ -1771,6 +1771,9 @@ async def main(argv: list[str] | None = None) -> int | None:
             print("\n👋 Até mais!")
             return
 
+        if interrompidos:
+            break
+
         print()
         try:
             cont = input("Deseja baixar de outro grupo? (s/n): ").strip().lower()
