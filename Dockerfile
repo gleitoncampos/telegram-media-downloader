@@ -27,7 +27,8 @@ RUN pip install --no-cache-dir -r requirements.txt -c constraints.txt
 COPY telegram_downloader.py google_drive_upload.py ./
 
 RUN mkdir -p /data /downloads && chown 1000:1000 /data /downloads
-ENV TMD_DATA_DIR=/data HOME=/tmp
+# HOME no volume: "~" digitado no menu cai em /downloads, não em /tmp (que some com --rm)
+ENV TMD_DATA_DIR=/data HOME=/downloads
 VOLUME ["/data", "/downloads"]
 USER 1000:1000
 WORKDIR /downloads
