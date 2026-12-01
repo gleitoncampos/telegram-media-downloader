@@ -24,8 +24,11 @@ def ctx(t, tmp_path, monkeypatch):
     chamadas = []
     acoes = []
     resultados = []
+    falhas_listar = []
 
     async def fake_list_groups(client):
+        if falhas_listar:
+            raise falhas_listar.pop(0)
         return grupos
 
     async def fake_fila(client, queue, media_types, limit, base_dir, course_structure,
@@ -40,7 +43,7 @@ def ctx(t, tmp_path, monkeypatch):
     monkeypatch.setattr(t, "executar_fila", fake_fila)
     monkeypatch.setattr(t, "run_post_actions", lambda a, s: acoes.append(a))
     return SimpleNamespace(grupos=grupos, chamadas=chamadas, acoes=acoes, tmp=tmp_path,
-                           resultados=resultados)
+                           resultados=resultados, falhas_listar=falhas_listar)
 
 
 def _gravar_lote(t, ctx, estados=("pendente", "pendente", "pendente"), **extra):
@@ -189,3 +192,19 @@ def test_aguardar_nao_insiste_em_falha_sem_freio(t, ctx, esperas):
     assert asyncio.run(t.retomar_aguardando(ClienteFalso())) == 1
     assert len(ctx.chamadas) == 1
     assert esperas == []
+
+
+def test_falha_ao_listar_grupos_codigo_3(t, ctx):
+    _gravar_lote(t, ctx)
+    ctx.falhas_listar.append(ValueError("Request was unsuccessful 10 time(s)"))
+    codigo, _ = _retomar(t)
+    assert codigo == 3
+    assert ctx.chamadas == []
+
+
+def test_aguardar_retoma_apos_falha_ao_listar_grupos(t, ctx, esperas):
+    _gravar_lote(t, ctx)
+    ctx.falhas_listar.append(t.errors.RpcCallFailError(None))
+    assert asyncio.run(t.retomar_aguardando(ClienteFalso())) == 0
+    assert esperas == [30 * 60]
+    assert len(ctx.chamadas) == 1

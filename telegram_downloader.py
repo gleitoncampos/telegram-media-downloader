@@ -1488,7 +1488,7 @@ async def preparar(client) -> int:
 
 async def retomar(client, adiar_pos_acoes: bool = False) -> int:
     """Retoma o último lote com as mesmas escolhas. Códigos: 0 ok/nada a retomar, 1 ausente ou falha,
-    2 não dá para retomar, 3 interrompido por rate limit. Com adiar_pos_acoes, interrompido não roda as ações finais."""
+    2 não dá para retomar, 3 interrompido por rate limit ou falha do Telegram ao listar grupos. Com adiar_pos_acoes, interrompido não roda as ações finais."""
     lote = carregar_lote()
     if lote is None:
         print("❌ Nenhum lote anterior para retomar (ultimo_lote.json ausente ou inválido).")
@@ -1500,7 +1500,13 @@ async def retomar(client, adiar_pos_acoes: bool = False) -> int:
         return 2
 
     print("🔄 Carregando seus grupos/canais...\n")
-    groups = await list_groups(client)
+    try:
+        groups = await list_groups(client)
+    except (ValueError, errors.RPCError) as e:
+        # Telethon esgota os retries de RpcCallFail/ServerError e lança ValueError (ou o próprio erro)
+        logger.warning("Falha ao listar grupos: %s", e)
+        print(f"⏸  Telegram falhou ao listar os grupos ({e}); rode de novo mais tarde.")
+        return 3
     encontrados, ausentes = resolver_grupos(lote, groups)
     salvar_lote(lote)
 
