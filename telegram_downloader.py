@@ -49,6 +49,7 @@ MAX_RETRIES = 5
 INITIAL_RETRY_DELAY = 5
 MAX_RETRY_DELAY = 300
 MAX_CONCURRENT_DOWNLOADS = 5
+ESPERA_VAGA_S = 2
 DOWNLOAD_DELAY = 1.0
 LIMITE_VAZAO_BPS = 0.5 * 1024 * 1024
 JANELA_VAZAO_S = 600
@@ -292,33 +293,42 @@ def classify_media(message) -> str | None:
 
 
 class MonitorVazao:
-    """Detecta rate limit: vazão agregada abaixo do limite numa janela deslizante, com downloads suficientes ativos."""
+    """Detecta rate limit: vazão agregada abaixo do limite numa janela deslizante, com downloads suficientes ativos.
+    Freado, limita os downloads a `teto` e sobe 1 por vez quando a vazão volta."""
 
     BUCKET_S = 60
+    JANELA_RECUPERACAO_S = 120
+    INTERVALO_RECUPERACAO_S = 60
 
     def __init__(self, limite_bps: float = LIMITE_VAZAO_BPS, janela_s: float = JANELA_VAZAO_S,
-                 min_ativos: int = MIN_ATIVOS_VAZAO, relogio=time.time):
+                 min_ativos: int = MIN_ATIVOS_VAZAO, relogio=time.time,
+                 max_teto: int = MAX_CONCURRENT_DOWNLOADS):
         self.limite_bps = limite_bps
         self.janela_s = janela_s
         self.min_ativos = min_ativos
         self.relogio = relogio
+        self.max_teto = max_teto
         self.avisado = False
         self.vazao_bps = 0.0
+        self.teto: int | None = None
+        self.aumentos = 0
         self._amostras: list[tuple[float, int, int]] = []
         self._t0: float | None = None
-        self._disparou = False
+        self._ultimos_ativos = 0
+        self._ultima_mudanca = 0.0
 
     def registrar(self, delta_bytes: int, ativos: int) -> None:
         agora = self.relogio()
         if self._t0 is None:
             self._t0 = agora
+        self._ultimos_ativos = ativos
         self._amostras.append((agora, delta_bytes, ativos))
         corte = agora - self.janela_s
         while self._amostras and self._amostras[0][0] < corte:
             self._amostras.pop(0)
 
     def lento(self) -> bool:
-        if self._disparou:
+        if self.teto is not None:
             return True
         agora = self.relogio()
         if self._t0 is None or agora - self._t0 < self.janela_s:
@@ -335,9 +345,33 @@ class MonitorVazao:
             return False
         self.vazao_bps = bytes_ativos / (len(buckets_ativos) * self.BUCKET_S)
         if self.vazao_bps < self.limite_bps:
-            self._disparou = True
+            self.teto = max(1, self._ultimos_ativos)
+            self._ultima_mudanca = agora
             return True
         return False
+
+    def liberar(self, rodando: int) -> bool:
+        """Freado: True se pode iniciar mais um download. Download que termina não abre vaga;
+        a cada minuto, vazão recente acima do limite proporcional aos que rodam sobe o teto em 1."""
+        if self.teto is None:
+            return True
+        self.teto = min(self.teto, rodando)
+        agora = self.relogio()
+        if agora - self._ultima_mudanca >= self.INTERVALO_RECUPERACAO_S:
+            self._ultima_mudanca = agora
+            corte = agora - self.JANELA_RECUPERACAO_S
+            recente = sum(d for instante, d, _ in self._amostras if instante > corte)
+            self.vazao_bps = recente / self.JANELA_RECUPERACAO_S
+            if self.vazao_bps >= self.limite_bps / self.min_ativos * max(1, rodando):
+                self.teto += 1
+                self.aumentos += 1
+                if self.teto >= self.max_teto:
+                    self.teto = None
+                    self.avisado = False
+                    self._amostras.clear()
+                    self._t0 = agora
+                    return True
+        return rodando < self.teto
 
 
 class LiveProgress:
@@ -952,40 +986,59 @@ async def download_media_from_group(
 
     semaphore = asyncio.Semaphore(MAX_CONCURRENT_DOWNLOADS)
     counter_lock = asyncio.Lock()
+    rodando = 0
 
     async def download_one(item_index: int, message_id: int, media_type: str, file_name: str, file_path_or_folder_id, expected_size: int | None):
-        nonlocal downloaded, error_count
+        nonlocal downloaded, error_count, rodando
 
         async with semaphore:
-            if monitor is not None and monitor.lento():
+            while monitor is not None and monitor.lento():
                 if not monitor.avisado:
                     monitor.avisado = True
                     aviso = (
                         f"⏸  Rate limit detectado (vazão {monitor.vazao_bps / 1024 / 1024:.2f} MB/s "
-                        "na janela de 10 min): não inicio novos downloads"
+                        "na janela de 10 min): não inicio novos downloads até a vazão voltar"
                     )
                     logger.warning(aviso)
                     live.log(aviso)
-                return
+                if rodando == 0:
+                    return
+                aumentos = monitor.aumentos
+                pode = monitor.liberar(rodando)
+                if monitor.aumentos != aumentos:
+                    vazao = f"{monitor.vazao_bps / 1024 / 1024:.2f} MB/s"
+                    if monitor.teto is None:
+                        msg = f"▶  Vazão voltou ({vazao}): rate limit encerrado, até {MAX_CONCURRENT_DOWNLOADS} simultâneos"
+                    else:
+                        msg = f"▶  Vazão voltou ({vazao}): libero mais 1 download (teto {monitor.teto})"
+                    logger.info(msg)
+                    live.log(msg)
+                if pode:
+                    break
+                await asyncio.sleep(ESPERA_VAGA_S)
 
-            if is_parallel:
-                await asyncio.sleep(DOWNLOAD_DELAY)
+            rodando += 1
+            try:
+                if is_parallel:
+                    await asyncio.sleep(DOWNLOAD_DELAY)
 
-            size_str = f" ({format_size(expected_size)})" if expected_size else ""
-            logger.info("Iniciando [%d/%d] %s%s", item_index, len(pending), file_name, size_str)
-            live.log(f"⬇  [{item_index}/{len(pending)}] [{media_type.upper()}] {file_name}{size_str}")
+                size_str = f" ({format_size(expected_size)})" if expected_size else ""
+                logger.info("Iniciando [%d/%d] %s%s", item_index, len(pending), file_name, size_str)
+                live.log(f"⬇  [{item_index}/{len(pending)}] [{media_type.upper()}] {file_name}{size_str}")
 
-            inicio = time.time()
-            if is_drive:
-                success = await download_with_retry(
-                    client, group.entity, message_id, None, expected_size,
-                    drive_service=drive_service, drive_folder_id=file_path_or_folder_id,
-                    file_name=file_name,
-                )
-            else:
-                success = await download_with_retry(
-                    client, group.entity, message_id, file_path_or_folder_id, expected_size,
-                )
+                inicio = time.time()
+                if is_drive:
+                    success = await download_with_retry(
+                        client, group.entity, message_id, None, expected_size,
+                        drive_service=drive_service, drive_folder_id=file_path_or_folder_id,
+                        file_name=file_name,
+                    )
+                else:
+                    success = await download_with_retry(
+                        client, group.entity, message_id, file_path_or_folder_id, expected_size,
+                    )
+            finally:
+                rodando -= 1
 
             duracao = time.time() - inicio
             async with counter_lock:

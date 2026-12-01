@@ -56,3 +56,68 @@ def test_disparo_e_permanente(t):
     assert m.lento() is True
     alimentar(m, relogio, 5, 5_000_000, 10)
     assert m.lento() is True
+
+
+def freado(t):
+    m, relogio = novo(t)
+    alimentar(m, relogio, 11, 30_000, 5)
+    assert m.lento() is True
+    return m, relogio
+
+
+def test_disparo_fixa_teto_nos_ativos(t):
+    m, _ = freado(t)
+    assert m.teto == 5
+
+
+def test_download_que_termina_nao_abre_vaga(t):
+    m, relogio = freado(t)
+    alimentar(m, relogio, 2, 30_000, 4)
+    assert m.liberar(4) is False
+    assert m.teto == 4
+
+
+def test_vazao_voltou_libera_um_por_vez(t):
+    m, relogio = freado(t)
+    alimentar(m, relogio, 2, 400_000, 3)
+    assert m.liberar(3) is True
+    assert m.teto == 4
+    assert m.liberar(4) is False
+
+
+def test_vazao_proporcional_abaixo_nao_libera(t):
+    m, relogio = freado(t)
+    alimentar(m, relogio, 2, 250_000, 3)
+    assert m.liberar(3) is False
+    assert m.teto == 3
+
+
+def test_reavalia_no_maximo_a_cada_60s(t):
+    m, relogio = freado(t)
+    alimentar(m, relogio, 2, 400_000, 3)
+    assert m.liberar(3) is True
+    alimentar(m, relogio, 0.5, 600_000, 4)
+    assert m.liberar(4) is False
+    alimentar(m, relogio, 0.5, 600_000, 4)
+    assert m.liberar(4) is True
+    assert m.teto == 5 or m.teto is None
+
+
+def test_teto_no_maximo_encerra_freio(t):
+    m, relogio = freado(t)
+    alimentar(m, relogio, 2, 400_000, 3)
+    assert m.liberar(3) is True
+    alimentar(m, relogio, 1, 600_000, 4)
+    assert m.liberar(4) is True
+    assert m.teto is None
+    assert m.lento() is False
+
+
+def test_apos_encerrar_redeteccao_exige_janela_nova(t):
+    m, relogio = freado(t)
+    alimentar(m, relogio, 2, 400_000, 3)
+    m.liberar(3)
+    alimentar(m, relogio, 1, 600_000, 4)
+    m.liberar(4)
+    alimentar(m, relogio, 5, 30_000, 5)
+    assert m.lento() is False
