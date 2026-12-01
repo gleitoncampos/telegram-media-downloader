@@ -52,6 +52,7 @@ MAX_CONCURRENT_DOWNLOADS = 5
 ESPERA_VAGA_S = 2
 DOWNLOAD_DELAY = 1.0
 LIMITE_VAZAO_BPS = 0.5 * 1024 * 1024
+LIMITE_RECUPERACAO_BPS = 800 * 1024
 JANELA_VAZAO_S = 600
 MIN_ATIVOS_VAZAO = 5
 AGUARDAR_ESPERA_S = 30 * 60
@@ -304,8 +305,10 @@ class MonitorVazao:
 
     def __init__(self, limite_bps: float = LIMITE_VAZAO_BPS, janela_s: float = JANELA_VAZAO_S,
                  min_ativos: int = MIN_ATIVOS_VAZAO, relogio=time.time,
-                 max_teto: int = MAX_CONCURRENT_DOWNLOADS):
+                 max_teto: int = MAX_CONCURRENT_DOWNLOADS,
+                 limite_recuperacao_bps: float = LIMITE_RECUPERACAO_BPS):
         self.limite_bps = limite_bps
+        self.limite_recuperacao_bps = limite_recuperacao_bps
         self.janela_s = janela_s
         self.min_ativos = min_ativos
         self.relogio = relogio
@@ -354,7 +357,7 @@ class MonitorVazao:
 
     def liberar(self, rodando: int) -> bool:
         """Freado: True se pode iniciar mais um download. Download que termina não abre vaga;
-        a cada minuto, vazão recente acima do limite proporcional aos ativos sobe o teto em 1.
+        a cada minuto, vazão agregada recente acima do limite de recuperação sobe o teto em 1.
         Sem nenhum rodando, avalia na hora, sobre o último tráfego visto (pausa de scan não conta)."""
         if self.teto is None:
             return True
@@ -366,8 +369,7 @@ class MonitorVazao:
             janela = [(d, a) for instante, d, a in self._amostras
                       if instante > fim - self.JANELA_RECUPERACAO_S]
             self.vazao_bps = sum(d for d, _ in janela) / self.JANELA_RECUPERACAO_S
-            ativos = max(1, rodando, sum(a for _, a in janela) / len(janela) if janela else 0)
-            if janela and self.vazao_bps >= self.limite_bps / self.min_ativos * ativos:
+            if janela and self.vazao_bps >= self.limite_recuperacao_bps:
                 self.teto += 1
                 self.aumentos += 1
                 if self.teto >= self.max_teto:

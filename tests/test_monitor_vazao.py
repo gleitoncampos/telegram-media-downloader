@@ -13,7 +13,8 @@ def alimentar(m, relogio, minutos, bps, ativos):
 
 def novo(t):
     relogio = Relogio()
-    m = t.MonitorVazao(limite_bps=500_000, janela_s=600, min_ativos=5, relogio=relogio)
+    m = t.MonitorVazao(limite_bps=500_000, janela_s=600, min_ativos=5, relogio=relogio,
+                       limite_recuperacao_bps=800_000)
     return m, relogio
 
 
@@ -79,35 +80,35 @@ def test_download_que_termina_nao_abre_vaga(t):
 
 def test_vazao_voltou_libera_um_por_vez(t):
     m, relogio = freado(t)
-    alimentar(m, relogio, 2, 400_000, 3)
+    alimentar(m, relogio, 2, 900_000, 3)
     assert m.liberar(3) is True
     assert m.teto == 4
     assert m.liberar(4) is False
 
 
-def test_vazao_proporcional_abaixo_nao_libera(t):
+def test_vazao_abaixo_do_limite_de_recuperacao_nao_libera(t):
     m, relogio = freado(t)
-    alimentar(m, relogio, 2, 250_000, 3)
+    alimentar(m, relogio, 2, 700_000, 3)
     assert m.liberar(3) is False
     assert m.teto == 3
 
 
 def test_reavalia_no_maximo_a_cada_60s(t):
     m, relogio = freado(t)
-    alimentar(m, relogio, 2, 400_000, 3)
+    alimentar(m, relogio, 2, 900_000, 3)
     assert m.liberar(3) is True
-    alimentar(m, relogio, 0.5, 600_000, 4)
+    alimentar(m, relogio, 0.5, 900_000, 4)
     assert m.liberar(4) is False
-    alimentar(m, relogio, 0.5, 600_000, 4)
+    alimentar(m, relogio, 0.5, 900_000, 4)
     assert m.liberar(4) is True
     assert m.teto == 5 or m.teto is None
 
 
 def test_teto_no_maximo_encerra_freio(t):
     m, relogio = freado(t)
-    alimentar(m, relogio, 2, 400_000, 3)
+    alimentar(m, relogio, 2, 900_000, 3)
     assert m.liberar(3) is True
-    alimentar(m, relogio, 1, 600_000, 4)
+    alimentar(m, relogio, 1, 900_000, 4)
     assert m.liberar(4) is True
     assert m.teto is None
     assert m.lento() is False
@@ -115,18 +116,18 @@ def test_teto_no_maximo_encerra_freio(t):
 
 def test_apos_encerrar_redeteccao_exige_janela_nova(t):
     m, relogio = freado(t)
-    alimentar(m, relogio, 2, 400_000, 3)
+    alimentar(m, relogio, 2, 900_000, 3)
     m.liberar(3)
-    alimentar(m, relogio, 1, 600_000, 4)
+    alimentar(m, relogio, 1, 900_000, 4)
     m.liberar(4)
     alimentar(m, relogio, 5, 30_000, 5)
     assert m.lento() is False
 
 
-def test_recuperacao_conta_ativos_da_janela(t):
+def test_um_ativo_lento_nao_libera(t):
     m, relogio = freado(t)
-    alimentar(m, relogio, 2, 450_000, 5)
-    assert m.liberar(4) is False
+    alimentar(m, relogio, 2, 300_000, 1)
+    assert m.liberar(1) is False
 
 
 def test_sem_ativos_e_vazao_baixa_desiste(t):
@@ -137,7 +138,7 @@ def test_sem_ativos_e_vazao_baixa_desiste(t):
 
 def test_sem_ativos_e_vazao_boa_libera_um_mesmo_apos_pausa(t):
     m, relogio = freado(t)
-    alimentar(m, relogio, 2, 300_000, 1)
+    alimentar(m, relogio, 2, 900_000, 1)
     relogio.agora += 600
     assert m.liberar(0) is True
     assert m.teto == 1
