@@ -152,6 +152,7 @@ def erro_de_ambiente(prepare: bool, config_file: Path, session_file: Path, tem_t
 
 def load_credentials() -> tuple[str, str]:
     if CONFIG_FILE.exists():
+        CONFIG_FILE.chmod(0o600)
         data = json.loads(CONFIG_FILE.read_text())
         api_id = data.get("api_id")
         api_hash = data.get("api_hash")
@@ -184,7 +185,9 @@ def load_credentials() -> tuple[str, str]:
         print("❌ api_id e api_hash são obrigatórios.")
         sys.exit(1)
 
-    CONFIG_FILE.write_text(json.dumps({"api_id": api_id, "api_hash": api_hash}, indent=2))
+    fd = os.open(CONFIG_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(json.dumps({"api_id": api_id, "api_hash": api_hash}, indent=2))
     print(f"\n✅ Credenciais salvas em {CONFIG_FILE.name}\n")
 
     return api_id, api_hash
