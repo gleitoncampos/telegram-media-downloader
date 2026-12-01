@@ -21,4 +21,16 @@ def test_constantes_de_estado_derivam_de_data_dir():
     assert t.LOTE_FILE == t.DATA_DIR / "ultimo_lote.json"
     assert t.LOGS_DIR == t.DATA_DIR / "logs"
     assert t.SESSION_NAME == str(t.DATA_DIR / "telegram_session")
-    assert t.DESTINOS_FILE == Path(t.__file__).parent / "ultimos_destinos.json"
+    assert t.DESTINOS_FILE == t.DATA_DIR / "ultimos_destinos.json"
+
+
+def test_arquivos_do_drive_seguem_tmd_data_dir(monkeypatch):
+    import importlib
+    import google_drive_upload as g
+    monkeypatch.setenv("TMD_DATA_DIR", "/data")
+    g = importlib.reload(g)
+    assert g.TOKEN_FILE == Path("/data/drive_token.json")
+    assert g.CREDENTIALS_FILE == Path("/data/drive_credentials.json")
+    monkeypatch.delenv("TMD_DATA_DIR")
+    g = importlib.reload(g)
+    assert g.TOKEN_FILE == Path(g.__file__).parent / "drive_token.json"

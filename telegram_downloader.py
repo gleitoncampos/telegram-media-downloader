@@ -1196,7 +1196,7 @@ async def escolher_grupos(groups, download_log: dict | None = None) -> list | No
     return [groups[i] for i in sorted(marcados)]
 
 
-DESTINOS_FILE = Path(__file__).parent / "ultimos_destinos.json"
+DESTINOS_FILE = DATA_DIR / "ultimos_destinos.json"
 MAX_DESTINOS = 10
 LOTE_FILE = DATA_DIR / "ultimo_lote.json"
 _NOVO_DESTINO = object()

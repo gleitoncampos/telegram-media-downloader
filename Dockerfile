@@ -16,18 +16,18 @@
 #   (com --resume --aguardar: se o rate limit interromper, espera 30 min e retoma sozinho, até 12 vezes)
 #
 # Segredo e estado ficam nos volumes, nunca na imagem.
-# Base fixada por digest: atualizar à mão de vez em quando (sem Dependabot aqui).
+# Base fixada por digest e dependências por constraints.txt: atualizar à mão de vez em quando (sem Dependabot aqui).
 FROM python:3.12-slim@sha256:aa943ce411423c7582288f18707ff66eddcbaeb510502d747a72aeb34f30d159
 
 WORKDIR /app
 
-COPY requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
+COPY requirements.txt constraints.txt ./
+RUN pip install --no-cache-dir -r requirements.txt -c constraints.txt
 
 COPY telegram_downloader.py google_drive_upload.py ./
 
 RUN mkdir -p /data /downloads && chown 1000:1000 /data /downloads
-ENV TMD_DATA_DIR=/data
+ENV TMD_DATA_DIR=/data HOME=/tmp
 VOLUME ["/data", "/downloads"]
 USER 1000:1000
 WORKDIR /downloads

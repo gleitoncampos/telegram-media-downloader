@@ -9,6 +9,7 @@ import io
 import json
 import logging
 import mimetypes
+import os
 import time
 from pathlib import Path
 
@@ -20,8 +21,9 @@ from googleapiclient.discovery import build
 logger = logging.getLogger(__name__)
 
 SCOPES = ["https://www.googleapis.com/auth/drive.file"]
-TOKEN_FILE = Path(__file__).parent / "drive_token.json"
-CREDENTIALS_FILE = Path(__file__).parent / "drive_credentials.json"
+DATA_DIR = Path(os.environ.get("TMD_DATA_DIR") or Path(__file__).parent)
+TOKEN_FILE = DATA_DIR / "drive_token.json"
+CREDENTIALS_FILE = DATA_DIR / "drive_credentials.json"
 CHUNK_SIZE = 10 * 1024 * 1024  # 10MB - múltiplo de 256KB conforme exigido pela API
 MAX_UPLOAD_RETRIES = 5
 INITIAL_UPLOAD_RETRY_DELAY = 2
