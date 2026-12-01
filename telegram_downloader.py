@@ -54,6 +54,8 @@ DOWNLOAD_DELAY = 1.0
 LIMITE_VAZAO_BPS = 0.5 * 1024 * 1024
 JANELA_VAZAO_S = 600
 MIN_ATIVOS_VAZAO = 5
+AGUARDAR_ESPERA_S = 30 * 60
+AGUARDAR_TENTATIVAS = 12
 
 logger = logging.getLogger(__name__)
 LOGS_DIR = DATA_DIR / "logs"
@@ -1450,7 +1452,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                       help="retoma, sem perguntar nada, os grupos que não terminaram no último lote")
     modo.add_argument("--prepare", action="store_true",
                       help="só escolhe os canais e grava o lote (mídia: tudo, destino /downloads) para o --resume baixar")
-    return parser.parse_args(argv)
+    parser.add_argument("--aguardar", action="store_true",
+                        help=f"com --resume: se o rate limit interromper o lote, espera {AGUARDAR_ESPERA_S // 60} min "
+                             f"e retoma sozinho, até {AGUARDAR_TENTATIVAS} vezes")
+    args = parser.parse_args(argv)
+    if args.aguardar and not args.resume:
+        parser.error("--aguardar só vale com --resume")
+    return args
 
 
 DESTINO_CONTAINER = "/downloads"
@@ -1476,8 +1484,9 @@ async def preparar(client) -> int:
     return 0
 
 
-async def retomar(client) -> int:
-    """Retoma o último lote com as mesmas escolhas. Códigos: 0 ok/nada a retomar, 1 ausente ou falha, 2 não dá para retomar."""
+async def retomar(client, adiar_pos_acoes: bool = False) -> int:
+    """Retoma o último lote com as mesmas escolhas. Códigos: 0 ok/nada a retomar, 1 ausente ou falha,
+    2 não dá para retomar, 3 interrompido por rate limit. Com adiar_pos_acoes, interrompido não roda as ações finais."""
     lote = carregar_lote()
     if lote is None:
         print("❌ Nenhum lote anterior para retomar (ultimo_lote.json ausente ou inválido).")
@@ -1530,14 +1539,30 @@ async def retomar(client) -> int:
             print(f"  ❌ com falha: {name}")
         print(f"{'='*50}")
 
-    if acoes != {"1"}:
+    if acoes != {"1"} and not (interrompidos and adiar_pos_acoes):
         await client.disconnect()
         summary = f"Retomada concluída: {len(encontrados) - len(set(failed_groups) | set(interrompidos))}/{len(encontrados)} grupos sem falha"
         if interrompidos:
             summary += f" | {len(interrompidos)} interrompido(s) por rate limit"
         run_post_actions(acoes, summary)
 
-    return 1 if ausentes or failed_groups or interrompidos else 0
+    if interrompidos:
+        return 3
+    return 1 if ausentes or failed_groups else 0
+
+
+async def retomar_aguardando(client) -> int:
+    """--resume --aguardar: retoma de novo, depois de esperar, enquanto o rate limit interromper o lote."""
+    for tentativa in range(AGUARDAR_TENTATIVAS + 1):
+        ultima = tentativa == AGUARDAR_TENTATIVAS
+        codigo = await retomar(client, adiar_pos_acoes=not ultima)
+        if codigo != 3 or ultima:
+            return codigo
+        msg = (f"⏳ --aguardar: retomo em {AGUARDAR_ESPERA_S // 60} min "
+               f"(tentativa {tentativa + 1}/{AGUARDAR_TENTATIVAS})")
+        logger.info(msg)
+        print(f"\n{msg}")
+        await asyncio.sleep(AGUARDAR_ESPERA_S)
 
 
 def grupo_interrompido(monitor, nome_grupo: str, download_log: dict) -> bool:
@@ -1596,7 +1621,7 @@ async def main(argv: list[str] | None = None) -> int | None:
 
     if args.resume:
         try:
-            return await retomar(client)
+            return await (retomar_aguardando(client) if args.aguardar else retomar(client))
         finally:
             await client.disconnect()
 

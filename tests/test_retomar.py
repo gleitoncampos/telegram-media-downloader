@@ -23,6 +23,7 @@ def ctx(t, tmp_path, monkeypatch):
     grupos = [_g(1, "A"), _g(2, "B"), _g(3, "C")]
     chamadas = []
     acoes = []
+    resultados = []
 
     async def fake_list_groups(client):
         return grupos
@@ -31,12 +32,15 @@ def ctx(t, tmp_path, monkeypatch):
                         drive_service, drive_root_folder_id, interativo, lote=None):
         chamadas.append({"queue": queue, "media_types": media_types, "limit": limit,
                          "base_dir": base_dir, "interativo": interativo, "lote": lote})
+        if resultados:
+            return resultados.pop(0)
         return [], []
 
     monkeypatch.setattr(t, "list_groups", fake_list_groups)
     monkeypatch.setattr(t, "executar_fila", fake_fila)
     monkeypatch.setattr(t, "run_post_actions", lambda a, s: acoes.append(a))
-    return SimpleNamespace(grupos=grupos, chamadas=chamadas, acoes=acoes, tmp=tmp_path)
+    return SimpleNamespace(grupos=grupos, chamadas=chamadas, acoes=acoes, tmp=tmp_path,
+                           resultados=resultados)
 
 
 def _gravar_lote(t, ctx, estados=("pendente", "pendente", "pendente"), **extra):
@@ -122,3 +126,66 @@ def test_lote_invalido_codigo_2(t, ctx):
     assert codigo == 2
     assert ctx.chamadas == []
     assert not (ctx.tmp / "nao_existe").exists()
+
+
+def test_parse_args_aguardar_com_resume(t):
+    assert t.parse_args(["--resume", "--aguardar"]).aguardar is True
+
+
+def test_parse_args_aguardar_sem_resume_recusa(t):
+    with pytest.raises(SystemExit) as e:
+        t.parse_args(["--aguardar"])
+    assert e.value.code == 2
+
+
+def test_interrompido_por_freio_codigo_3(t, ctx):
+    _gravar_lote(t, ctx)
+    ctx.resultados.append(([], ["A"]))
+    codigo, _ = _retomar(t)
+    assert codigo == 3
+
+
+def test_adiar_pos_acoes_quando_interrompido(t, ctx):
+    _gravar_lote(t, ctx, acoes=["4"])
+    ctx.resultados.append(([], ["A"]))
+    cliente = ClienteFalso()
+    assert asyncio.run(t.retomar(cliente, adiar_pos_acoes=True)) == 3
+    assert ctx.acoes == []
+    assert cliente.desconectou is False
+
+
+@pytest.fixture
+def esperas(t, monkeypatch):
+    registro = []
+
+    async def fake_sleep(s):
+        registro.append(s)
+
+    monkeypatch.setattr(t.asyncio, "sleep", fake_sleep)
+    return registro
+
+
+def test_aguardar_retoma_ate_concluir(t, ctx, esperas):
+    _gravar_lote(t, ctx, acoes=["4"])
+    ctx.resultados.extend([([], ["A"]), ([], ["A"])])
+    assert asyncio.run(t.retomar_aguardando(ClienteFalso())) == 0
+    assert len(ctx.chamadas) == 3
+    assert esperas == [30 * 60, 30 * 60]
+    assert ctx.acoes == [{"4"}]
+
+
+def test_aguardar_desiste_apos_n_tentativas(t, ctx, esperas):
+    _gravar_lote(t, ctx, acoes=["4"])
+    ctx.resultados.extend([([], ["A"])] * 20)
+    assert asyncio.run(t.retomar_aguardando(ClienteFalso())) == 3
+    assert len(ctx.chamadas) == 13
+    assert len(esperas) == 12
+    assert ctx.acoes == [{"4"}]
+
+
+def test_aguardar_nao_insiste_em_falha_sem_freio(t, ctx, esperas):
+    _gravar_lote(t, ctx)
+    ctx.resultados.append((["A"], []))
+    assert asyncio.run(t.retomar_aguardando(ClienteFalso())) == 1
+    assert len(ctx.chamadas) == 1
+    assert esperas == []
