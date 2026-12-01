@@ -7,9 +7,13 @@ class MonitorFalso:
         self._lento = lento
         self.avisado = False
         self.vazao_bps = 1234.0
+        self.aumentos = 0
 
     def lento(self):
         return self._lento
+
+    def liberar(self, rodando):
+        return False
 
 
 def preparar(t, tmp_path, monkeypatch, monitor, sucesso):

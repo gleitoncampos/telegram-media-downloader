@@ -50,7 +50,7 @@ def test_buracos_sem_ativos_nao_contam(t):
     assert m.lento() is False
 
 
-def test_disparo_e_permanente(t):
+def test_lento_sozinho_nao_encerra_freio(t):
     m, relogio = novo(t)
     alimentar(m, relogio, 11, 30_000, 10)
     assert m.lento() is True
@@ -121,3 +121,24 @@ def test_apos_encerrar_redeteccao_exige_janela_nova(t):
     m.liberar(4)
     alimentar(m, relogio, 5, 30_000, 5)
     assert m.lento() is False
+
+
+def test_recuperacao_conta_ativos_da_janela(t):
+    m, relogio = freado(t)
+    alimentar(m, relogio, 2, 450_000, 5)
+    assert m.liberar(4) is False
+
+
+def test_sem_ativos_e_vazao_baixa_desiste(t):
+    m, relogio = freado(t)
+    alimentar(m, relogio, 2, 30_000, 1)
+    assert m.liberar(0) is False
+
+
+def test_sem_ativos_e_vazao_boa_libera_um_mesmo_apos_pausa(t):
+    m, relogio = freado(t)
+    alimentar(m, relogio, 2, 300_000, 1)
+    relogio.agora += 600
+    assert m.liberar(0) is True
+    assert m.teto == 1
+    assert m.liberar(0) is True

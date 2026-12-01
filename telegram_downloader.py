@@ -352,17 +352,20 @@ class MonitorVazao:
 
     def liberar(self, rodando: int) -> bool:
         """Freado: True se pode iniciar mais um download. Download que termina não abre vaga;
-        a cada minuto, vazão recente acima do limite proporcional aos que rodam sobe o teto em 1."""
+        a cada minuto, vazão recente acima do limite proporcional aos ativos sobe o teto em 1.
+        Sem nenhum rodando, avalia na hora, sobre o último tráfego visto (pausa de scan não conta)."""
         if self.teto is None:
             return True
         self.teto = min(self.teto, rodando)
         agora = self.relogio()
-        if agora - self._ultima_mudanca >= self.INTERVALO_RECUPERACAO_S:
+        if rodando == 0 or agora - self._ultima_mudanca >= self.INTERVALO_RECUPERACAO_S:
             self._ultima_mudanca = agora
-            corte = agora - self.JANELA_RECUPERACAO_S
-            recente = sum(d for instante, d, _ in self._amostras if instante > corte)
-            self.vazao_bps = recente / self.JANELA_RECUPERACAO_S
-            if self.vazao_bps >= self.limite_bps / self.min_ativos * max(1, rodando):
+            fim = self._amostras[-1][0] if rodando == 0 and self._amostras else agora
+            janela = [(d, a) for instante, d, a in self._amostras
+                      if instante > fim - self.JANELA_RECUPERACAO_S]
+            self.vazao_bps = sum(d for d, _ in janela) / self.JANELA_RECUPERACAO_S
+            ativos = max(1, rodando, sum(a for _, a in janela) / len(janela) if janela else 0)
+            if janela and self.vazao_bps >= self.limite_bps / self.min_ativos * ativos:
                 self.teto += 1
                 self.aumentos += 1
                 if self.teto >= self.max_teto:
@@ -1001,8 +1004,6 @@ async def download_media_from_group(
                     )
                     logger.warning(aviso)
                     live.log(aviso)
-                if rodando == 0:
-                    return
                 aumentos = monitor.aumentos
                 pode = monitor.liberar(rodando)
                 if monitor.aumentos != aumentos:
@@ -1015,6 +1016,8 @@ async def download_media_from_group(
                     live.log(msg)
                 if pode:
                     break
+                if rodando == 0:
+                    return
                 await asyncio.sleep(ESPERA_VAGA_S)
 
             rodando += 1
@@ -1393,7 +1396,7 @@ async def executar_fila(client, queue: list, media_types: list[str], limit: int 
     failed_groups: list[str] = []
     interrompidos: list[str] = []
     for pos, selected in enumerate(queue, 1):
-        if monitor.lento():
+        if monitor.lento() and not monitor.liberar(0):
             interrompidos.append(selected.name)
             continue
         if not interativo:

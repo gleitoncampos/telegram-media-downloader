@@ -138,7 +138,8 @@ def test_repassa_interativo(t, lote_arq, monkeypatch):
 class MonitorFalso:
     """lento() controlável: True a partir da n-ésima consulta (1-based); None = nunca."""
 
-    def __init__(self, lento_a_partir=None):
+    def __init__(self, lento_a_partir=None, vazao_voltou=False):
+        self.vazao_voltou = vazao_voltou
         self.consultas = 0
         self.lento_a_partir = lento_a_partir
         self.avisado = False
@@ -147,6 +148,9 @@ class MonitorFalso:
     def lento(self):
         self.consultas += 1
         return self.lento_a_partir is not None and self.consultas >= self.lento_a_partir
+
+    def liberar(self, rodando):
+        return self.vazao_voltou
 
 
 def test_sem_disparo_comportamento_antigo(t, lote_arq, monkeypatch):
@@ -203,3 +207,18 @@ def test_grupo_completo_antes_do_freio_nao_e_interrompido(t, lote_arq, monkeypat
     monkeypatch.setattr(t, "download_media_from_group", fake)
     fila = [_g(1, "A"), _g(2, "B")]
     assert _rodar(t, fila, monitor=monitor) == ([], ["B"])
+
+
+def test_vazao_voltou_entre_grupos_segue_a_fila(t, lote_arq, monkeypatch):
+    chamados = []
+    monitor = MonitorFalso(lento_a_partir=2, vazao_voltou=True)
+
+    async def fake(client, g, *a, **k):
+        chamados.append(g.name)
+        _gravar(t, g, 0)
+        return 0
+
+    monkeypatch.setattr(t, "download_media_from_group", fake)
+    fila = [_g(1, "A"), _g(2, "B"), _g(3, "C")]
+    assert _rodar(t, fila, monitor=monitor) == ([], [])
+    assert chamados == ["A", "B", "C"]
