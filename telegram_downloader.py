@@ -43,7 +43,7 @@ DATA_DIR = resolver_data_dir(os.environ)
 SESSION_NAME = str(DATA_DIR / "telegram_session")
 CONFIG_FILE = DATA_DIR / "config.json"
 LOG_FILE = DATA_DIR / "download_log.json"
-COURSE_STRUCTURE_FILE = Path(__file__).parent / "course_structure.json"
+COURSE_STRUCTURE_FILE = DATA_DIR / "course_structure.json"
 
 MAX_RETRIES = 5
 INITIAL_RETRY_DELAY = 5
@@ -1614,6 +1614,11 @@ async def main(argv: list[str] | None = None) -> int | None:
     except errors.ApiIdInvalidError:
         print("\n❌ API ID ou API Hash inválidos. Verifique suas credenciais no arquivo .env.")
         return
+
+    try:
+        os.chmod(SESSION_NAME + ".session", 0o600)
+    except OSError as e:
+        logger.warning("Falha ao restringir permissão da sessão: %s", e)
 
     print(f"\n{'='*50}")
     print("  TELEGRAM GROUP DOWNLOADER")

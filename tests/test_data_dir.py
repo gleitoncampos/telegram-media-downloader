@@ -34,3 +34,15 @@ def test_arquivos_do_drive_seguem_tmd_data_dir(monkeypatch):
     monkeypatch.delenv("TMD_DATA_DIR")
     g = importlib.reload(g)
     assert g.TOKEN_FILE == Path(g.__file__).parent / "drive_token.json"
+
+
+def test_arquivos_de_estado_seguem_tmd_data_dir(monkeypatch):
+    import importlib
+    monkeypatch.setenv("TMD_DATA_DIR", "/data")
+    try:
+        m = importlib.reload(t)
+        assert m.DESTINOS_FILE == Path("/data/ultimos_destinos.json")
+        assert m.COURSE_STRUCTURE_FILE == Path("/data/course_structure.json")
+    finally:
+        monkeypatch.delenv("TMD_DATA_DIR")
+        importlib.reload(t)

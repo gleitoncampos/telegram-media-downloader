@@ -33,4 +33,8 @@ if [ ! -d "$VENV_DIR" ]; then
     echo ""
 fi
 
+# Estado (config, sessão, logs, lote) fora do repo e compartilhado com o container (-v ~/tmd-data:/data)
+export TMD_DATA_DIR="${TMD_DATA_DIR:-$HOME/tmd-data}"
+mkdir -p "$TMD_DATA_DIR"
+
 "$VENV_DIR/bin/python" telegram_downloader.py "$@"

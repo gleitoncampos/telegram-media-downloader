@@ -114,3 +114,12 @@ def test_freio_encerra_sem_perguntar_por_outro_grupo(t, ambiente, monkeypatch, c
     assert ambiente.chamadas == []
     assert not any("outro grupo" in p for p in ambiente.perguntas)
     assert "Interrompido por rate limit" in capsys.readouterr().out
+
+
+def test_sessao_fica_so_para_o_dono(t, ambiente, tmp_path, monkeypatch):
+    sessao = tmp_path / "sess"
+    (tmp_path / "sess.session").write_bytes(b"")
+    (tmp_path / "sess.session").chmod(0o644)
+    monkeypatch.setattr(t, "SESSION_NAME", str(sessao))
+    asyncio.run(t.main([]))
+    assert (tmp_path / "sess.session").stat().st_mode & 0o777 == 0o600

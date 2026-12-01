@@ -135,12 +135,20 @@ telegram-media-downloader/
 └── .gitignore              # Arquivos ignorados pelo git
 ```
 
-Após a primeira execução, serão criados:
+Após a primeira execução, serão criados em `~/tmd-data/` (ou em `TMD_DATA_DIR`, se definido):
+
+```
+~/tmd-data/
+├── config.json             # Suas credenciais da API (local)
+├── telegram_session.session # Sessão do Telegram (local)
+├── download_log.json       # O que já foi baixado
+└── logs/
+```
+
+E na pasta do projeto:
 
 ```
 ├── venv/                   # Ambiente virtual (automático)
-├── config.json             # Suas credenciais da API (local)
-├── telegram_session.session # Sessão do Telegram (local)
 └── downloads/              # Mídia baixada
     └── Nome do Grupo/
         ├── video_1.mp4

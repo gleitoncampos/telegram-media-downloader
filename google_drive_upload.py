@@ -24,6 +24,7 @@ SCOPES = ["https://www.googleapis.com/auth/drive.file"]
 DATA_DIR = Path(os.environ.get("TMD_DATA_DIR") or Path(__file__).parent)
 TOKEN_FILE = DATA_DIR / "drive_token.json"
 CREDENTIALS_FILE = DATA_DIR / "drive_credentials.json"
+DOCKERENV = Path("/.dockerenv")
 CHUNK_SIZE = 10 * 1024 * 1024  # 10MB - múltiplo de 256KB conforme exigido pela API
 MAX_UPLOAD_RETRIES = 5
 INITIAL_UPLOAD_RETRY_DELAY = 2
@@ -63,13 +64,22 @@ class GoogleDriveService:
                 print("   1. Acesse: https://console.cloud.google.com")
                 print("   2. Crie um projeto e ative a Google Drive API")
                 print("   3. Crie credenciais OAuth 2.0 (tipo: Desktop)")
-                print(f"   4. Baixe o JSON como '{CREDENTIALS_FILE.name}' na raiz do projeto\n")
+                print(f"   4. Baixe o JSON como {CREDENTIALS_FILE}\n")
+                return False
+
+            if DOCKERENV.exists():
+                print("\n❌ O login no Google Drive abre o navegador e não funciona dentro do container.")
+                print(f"   Gere o {TOKEN_FILE.name} fora do container (./run.sh no host, mesmo TMD_DATA_DIR)")
+                print(f"   e ele será lido de {TOKEN_FILE}.\n")
                 return False
 
             flow = InstalledAppFlow.from_client_secrets_file(str(CREDENTIALS_FILE), SCOPES)
             creds = flow.run_local_server(port=0)
 
-        TOKEN_FILE.write_text(creds.to_json())
+        fd = os.open(TOKEN_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(creds.to_json())
+        TOKEN_FILE.chmod(0o600)  # arquivo antigo mantém o modo do open
         self._service = build("drive", "v3", credentials=creds)
         self._session = AuthorizedSession(creds)
         print("  ✅ Autenticado no Google Drive!\n")
