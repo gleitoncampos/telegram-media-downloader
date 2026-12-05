@@ -41,3 +41,18 @@ def test_sem_monitor_nao_quebra(t):
     lp = t.LiveProgress()
     task_id, cb = lp.start("a.mp4")
     cb(10, 100)
+
+
+def test_bloco_termina_com_a_linha_do_freio(t):
+    lp = t.LiveProgress()
+    lp.monitor = t.MonitorVazao()
+    lp.start("a.mp4")
+    linhas = lp._linhas(120)
+    assert len(linhas) == 2
+    assert linhas[-1].startswith("  Freio:")
+
+
+def test_sem_monitor_nao_tem_linha_do_freio(t):
+    lp = t.LiveProgress()
+    lp.start("a.mp4")
+    assert len(lp._linhas(120)) == 1

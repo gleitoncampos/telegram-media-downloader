@@ -143,3 +143,30 @@ def test_sem_ativos_e_vazao_boa_libera_um_mesmo_apos_pausa(t):
     assert m.liberar(0) is True
     assert m.teto == 1
     assert m.liberar(0) is True
+
+
+def test_linha_antes_da_janela_diz_medindo(t):
+    m, relogio = novo(t)
+    alimentar(m, relogio, 3, 30_000, 10)
+    assert "medindo" in m.linha_status(10)
+
+
+def test_linha_mostra_a_mesma_vazao_que_dispara_o_freio(t):
+    m, relogio = novo(t)
+    alimentar(m, relogio, 8, 300_000, 10)
+    alimentar(m, relogio, 3, 2_000_000, 3)
+    linha = m.linha_status(3)
+    assert m.lento() is True
+    assert f"{m.vazao_bps / 1024 / 1024:.2f} MB/s" in linha
+    assert "média 10 min" in linha
+
+
+def test_linha_freado_mostra_a_mesma_vazao_da_recuperacao(t):
+    m, relogio = novo(t)
+    alimentar(m, relogio, 11, 30_000, 10)
+    assert m.lento() is True
+    alimentar(m, relogio, 2, 700_000, 3)
+    linha = m.linha_status(3)
+    m.liberar(3)
+    assert f"{m.vazao_bps / 1024 / 1024:.2f} MB/s" in linha
+    assert "média 2 min" in linha and "teto 3" in linha

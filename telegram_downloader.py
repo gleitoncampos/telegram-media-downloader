@@ -335,12 +335,10 @@ class MonitorVazao:
         while self._amostras and self._amostras[0][0] < corte:
             self._amostras.pop(0)
 
-    def lento(self) -> bool:
-        if self.teto is not None:
-            return True
-        agora = self.relogio()
+    def _vazao_freio(self, agora: float) -> float | None:
+        """Vazão que o freio compara com o limite; None se ainda não há o que avaliar."""
         if self._t0 is None or agora - self._t0 < self.janela_s:
-            return False
+            return None
         total_buckets = max(1, int(self.janela_s // self.BUCKET_S))
         buckets_ativos = set()
         bytes_ativos = 0
@@ -350,8 +348,36 @@ class MonitorVazao:
             buckets_ativos.add(min(total_buckets - 1, int((agora - instante) // self.BUCKET_S)))
             bytes_ativos += delta
         if len(buckets_ativos) * 2 < total_buckets:
+            return None
+        return bytes_ativos / (len(buckets_ativos) * self.BUCKET_S)
+
+    def _vazao_recuperacao(self, rodando: int, agora: float) -> tuple[float, bool]:
+        """Vazão que o freado compara com o limite de recuperação, e se houve tráfego na janela."""
+        fim = self._amostras[-1][0] if rodando == 0 and self._amostras else agora
+        janela = [d for instante, d, _ in self._amostras if instante > fim - self.JANELA_RECUPERACAO_S]
+        return sum(janela) / self.JANELA_RECUPERACAO_S, bool(janela)
+
+    def linha_status(self, rodando: int) -> str:
+        """Linha do bloco de progresso com a mesma vazão que o freio usa para decidir."""
+        agora = self.relogio()
+        mb = 1024 * 1024
+        if self.teto is None:
+            vazao = self._vazao_freio(agora)
+            valor = "medindo" if vazao is None else f"{vazao / mb:.2f} MB/s"
+            return (f"Freio: {valor} (média {self.janela_s // 60:.0f} min, "
+                    f"para abaixo de {self.limite_bps / mb:.2f} MB/s)")
+        vazao, _ = self._vazao_recuperacao(rodando, agora)
+        return (f"Freio: {vazao / mb:.2f} MB/s (média {self.JANELA_RECUPERACAO_S // 60} min, "
+                f"volta com {self.limite_recuperacao_bps / mb:.2f} MB/s) · teto {min(self.teto, rodando)}")
+
+    def lento(self) -> bool:
+        if self.teto is not None:
+            return True
+        agora = self.relogio()
+        vazao = self._vazao_freio(agora)
+        if vazao is None:
             return False
-        self.vazao_bps = bytes_ativos / (len(buckets_ativos) * self.BUCKET_S)
+        self.vazao_bps = vazao
         if self.vazao_bps < self.limite_bps:
             self.teto = max(1, self._ultimos_ativos)
             self._ultima_mudanca = agora
@@ -368,11 +394,8 @@ class MonitorVazao:
         agora = self.relogio()
         if rodando == 0 or agora - self._ultima_mudanca >= self.INTERVALO_RECUPERACAO_S:
             self._ultima_mudanca = agora
-            fim = self._amostras[-1][0] if rodando == 0 and self._amostras else agora
-            janela = [(d, a) for instante, d, a in self._amostras
-                      if instante > fim - self.JANELA_RECUPERACAO_S]
-            self.vazao_bps = sum(d for d, _ in janela) / self.JANELA_RECUPERACAO_S
-            if janela and self.vazao_bps >= self.limite_recuperacao_bps:
+            self.vazao_bps, houve_trafego = self._vazao_recuperacao(rodando, agora)
+            if houve_trafego and self.vazao_bps >= self.limite_recuperacao_bps:
                 self.teto += 1
                 self.aumentos += 1
                 if self.teto >= self.max_teto:
@@ -460,6 +483,12 @@ class LiveProgress:
             name = name[: name_width - 1] + "…"
         return f"  {name.ljust(name_width)} {info}"[: width - 1]
 
+    def _linhas(self, width: int) -> list[str]:
+        lines = [self._format_line(t, width) for t in self.active.values()]
+        if lines and self.monitor is not None:
+            lines.append(f"  {self.monitor.linha_status(len(self.active))}"[: width - 1])
+        return lines
+
     def _clear(self):
         if self.enabled and self._drawn_lines:
             sys.stdout.write(f"\033[{self._drawn_lines}F\033[J")
@@ -473,8 +502,7 @@ class LiveProgress:
             return
         self._last_draw = now
         self._clear()
-        width = shutil.get_terminal_size((100, 24)).columns
-        lines = [self._format_line(t, width) for t in self.active.values()]
+        lines = self._linhas(shutil.get_terminal_size((100, 24)).columns)
         if lines:
             sys.stdout.write("\n".join(lines) + "\n")
             self._drawn_lines = len(lines)
