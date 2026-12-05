@@ -130,18 +130,20 @@ def test_um_ativo_lento_nao_libera(t):
     assert m.liberar(1) is False
 
 
-def test_sem_ativos_e_vazao_baixa_desiste(t):
+def test_sem_ativos_e_vazao_baixa_mantem_um_download(t):
     m, relogio = freado(t)
     alimentar(m, relogio, 2, 30_000, 1)
-    assert m.liberar(0) is False
+    assert m.liberar(0) is True
+    assert m.teto == 1
+    assert m.liberar(1) is False
 
 
-def test_sem_ativos_e_vazao_boa_libera_um_mesmo_apos_pausa(t):
+def test_sem_ativos_e_vazao_boa_sobe_acima_do_piso_mesmo_apos_pausa(t):
     m, relogio = freado(t)
     alimentar(m, relogio, 2, 900_000, 1)
     relogio.agora += 600
     assert m.liberar(0) is True
-    assert m.teto == 1
+    assert m.teto == 2
     assert m.liberar(0) is True
 
 

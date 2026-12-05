@@ -300,7 +300,7 @@ def classify_media(message) -> str | None:
 
 class MonitorVazao:
     """Detecta rate limit: vazão agregada abaixo do limite numa janela deslizante, com downloads suficientes ativos.
-    Freado, limita os downloads a `teto` e sobe 1 por vez quando a vazão volta."""
+    Freado, limita os downloads a `teto` (nunca menos de 1) e sobe 1 por vez quando a vazão volta."""
 
     BUCKET_S = 60
     JANELA_RECUPERACAO_S = 120
@@ -385,12 +385,13 @@ class MonitorVazao:
         return False
 
     def liberar(self, rodando: int) -> bool:
-        """Freado: True se pode iniciar mais um download. Download que termina não abre vaga;
+        """Freado: True se pode iniciar mais um download. Download que termina não abre vaga,
+        exceto o último: o teto não cai abaixo de 1, então o lote segue devagar em vez de parar;
         a cada minuto, vazão agregada recente acima do limite de recuperação sobe o teto em 1.
         Sem nenhum rodando, avalia na hora, sobre o último tráfego visto (pausa de scan não conta)."""
         if self.teto is None:
             return True
-        self.teto = min(self.teto, rodando)
+        self.teto = max(1, min(self.teto, rodando))
         agora = self.relogio()
         if rodando == 0 or agora - self._ultima_mudanca >= self.INTERVALO_RECUPERACAO_S:
             self._ultima_mudanca = agora
@@ -1035,7 +1036,7 @@ async def download_media_from_group(
                     monitor.avisado = True
                     aviso = (
                         f"⏸  Rate limit detectado (vazão {monitor.vazao_bps / 1024 / 1024:.2f} MB/s "
-                        "na janela de 10 min): não inicio novos downloads até a vazão voltar"
+                        "na janela de 10 min): desço até 1 download por vez até a vazão voltar"
                     )
                     logger.warning(aviso)
                     live.log(aviso)
@@ -1486,7 +1487,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     modo.add_argument("--prepare", action="store_true",
                       help="só escolhe os canais e grava o lote (mídia: tudo, destino /downloads) para o --resume baixar")
     parser.add_argument("--aguardar", action="store_true",
-                        help=f"com --resume: se o rate limit interromper o lote, espera {AGUARDAR_ESPERA_S // 60} min "
+                        help=f"com --resume: se o lote terminar com pendências sob rate limit ou falhar ao listar os grupos, espera {AGUARDAR_ESPERA_S // 60} min "
                              f"e retoma sozinho, até {AGUARDAR_TENTATIVAS} vezes")
     args = parser.parse_args(argv)
     if args.aguardar and not args.resume:

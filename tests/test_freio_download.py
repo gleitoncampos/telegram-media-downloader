@@ -68,3 +68,17 @@ def test_aviso_so_uma_vez(t, tmp_path, monkeypatch, capsys):
     rodar, chamadas = preparar(t, tmp_path, monkeypatch, MonitorFalso(True), sucesso=True)
     rodar()
     assert capsys.readouterr().out.count("Rate limit detectado") == 1
+
+
+def test_freado_de_verdade_baixa_tudo_um_por_vez(t, tmp_path, monkeypatch):
+    relogio = SimpleNamespace(agora=0.0)
+    monitor = t.MonitorVazao(limite_bps=500_000, janela_s=600, min_ativos=5, relogio=lambda: relogio.agora)
+    for _ in range(66):
+        relogio.agora += 10
+        monitor.registrar(300_000, 5)
+    assert monitor.lento() is True
+    monkeypatch.setattr(t, "ESPERA_VAGA_S", 0)
+    rodar, chamadas = preparar(t, tmp_path, monkeypatch, monitor, sucesso=True)
+    assert rodar() == 0
+    assert sorted(chamadas) == [11, 12]
+    assert t.load_download_log()["G"]["scan"]["pendentes"] == 0
