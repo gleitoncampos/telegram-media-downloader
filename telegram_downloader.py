@@ -16,6 +16,7 @@ import logging
 import shutil
 import subprocess
 import time
+from collections import deque
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -413,7 +414,7 @@ class LiveProgress:
 
     BAR_LENGTH = 20
     MIN_REDRAW_INTERVAL = 0.2
-    SPEED_SMOOTHING = 0.3
+    JANELA_VELOCIDADE_S = MonitorVazao.JANELA_RECUPERACAO_S
 
     def __init__(self):
         self.active: dict[int, dict] = {}
@@ -428,8 +429,8 @@ class LiveProgress:
         task_id = self._next_id
         now = time.time()
         self.active[task_id] = {
-            "name": name, "current": 0, "total": 0,
-            "last_time": now, "last_bytes": 0, "speed": 0.0, "reportado": 0,
+            "name": name, "current": 0, "total": 0, "reportado": 0,
+            "amostras": deque([(now, 0)]),
         }
         self._draw(force=True)
 
@@ -457,18 +458,20 @@ class LiveProgress:
             return
         now = time.time()
         task["current"], task["total"] = current, total
-        interval = now - task["last_time"]
-        if interval >= 0.5:
-            sample = (current - task["last_bytes"]) / interval
-            task["speed"] = (
-                sample if task["speed"] == 0
-                else self.SPEED_SMOOTHING * sample + (1 - self.SPEED_SMOOTHING) * task["speed"]
-            )
-            task["last_time"], task["last_bytes"] = now, current
+        amostras = task["amostras"]
+        amostras.append((now, current))
+        while len(amostras) > 1 and amostras[0][0] < now - self.JANELA_VELOCIDADE_S:
+            amostras.popleft()
         self._draw()
 
+    def _velocidade(self, task: dict, agora: float) -> float:
+        """Bytes recebidos na janela do freio divididos pelo tempo, como o freio mede (o Telegram entrega em rajadas)."""
+        inicio, bytes_inicio = task["amostras"][0]
+        return (task["current"] - bytes_inicio) / (agora - inicio) if agora > inicio else 0.0
+
     def _format_line(self, task: dict, width: int) -> str:
-        current, total, speed = task["current"], task["total"], task["speed"]
+        current, total = task["current"], task["total"]
+        speed = self._velocidade(task, time.time())
         if total > 0:
             filled = int(self.BAR_LENGTH * current // total)
             bar = "█" * filled + "░" * (self.BAR_LENGTH - filled)

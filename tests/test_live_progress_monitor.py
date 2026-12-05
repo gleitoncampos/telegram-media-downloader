@@ -56,3 +56,35 @@ def test_sem_monitor_nao_tem_linha_do_freio(t):
     lp = t.LiveProgress()
     lp.start("a.mp4")
     assert len(lp._linhas(120)) == 1
+
+
+def test_velocidade_do_arquivo_e_a_media_real_com_rajadas(t, monkeypatch):
+    # padrão medido em 05/12: 16 pedaços de 256 KB a cada 0,18 s, depois ~11,5 s parado
+    relogio = [1000.0]
+    monkeypatch.setattr(t.time, "time", lambda: relogio[0])
+    lp = t.LiveProgress()
+    task_id, cb = lp.start("a.mp4")
+    total, atual = 10**9, 0
+    while relogio[0] < 1000 + 300:
+        for _ in range(16):
+            relogio[0] += 0.18
+            atual += 262144
+            cb(atual, total)
+        relogio[0] += 11.5
+    janela = lp.JANELA_VELOCIDADE_S
+    real = atual / (relogio[0] - 1000)
+    vista = lp._velocidade(lp.active[task_id], relogio[0])
+    assert janela == t.MonitorVazao.JANELA_RECUPERACAO_S
+    assert abs(vista - real) / real < 0.1
+
+
+def test_velocidade_cai_durante_a_pausa(t, monkeypatch):
+    relogio = [0.0]
+    monkeypatch.setattr(t.time, "time", lambda: relogio[0])
+    lp = t.LiveProgress()
+    task_id, cb = lp.start("a.mp4")
+    for i in range(1, 11):
+        relogio[0] = i
+        cb(i * 100_000, 10**9)
+    antes = lp._velocidade(lp.active[task_id], relogio[0])
+    assert lp._velocidade(lp.active[task_id], relogio[0] + 10) < antes / 1.5
